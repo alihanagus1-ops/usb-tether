@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  android:
+    name: Android Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests and assemble debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-tether-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+
+  windows:
+    name: Windows App & sing-box Config Tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows-app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Python unit tests
+        run: python -m unittest -v test_phase2.py
+
+      - name: Validate generated sing-box v1.14 config
+        shell: pwsh
+        run: |
+          $ver = "1.14.11"
+          $zip = "$env:TEMP\sing-box.zip"
+          Invoke-WebRequest -Uri "https://github.com/SagerNet/sing-box/releases/download/v$ver/sing-box-$ver-windows-amd64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:TEMP\sb" -Force
+          $exe = (Get-ChildItem "$env:TEMP\sb" -Recurse -Filter "sing-box.exe" | Select-Object -First 1).FullName
+          python -c "from pathlib import Path; from config_generator import generate_singbox_config, write_singbox_config; write_singbox_config(Path('_cfg.json'), generate_singbox_config(udp_over_tcp=True))"
+          & $exe check -c _cfg.json
+          Remove-Item -Force _cfg.json -ErrorAction SilentlyContinue

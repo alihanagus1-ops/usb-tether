@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">USB Tether</string>
+    <string name="notification_channel_name">USB Tether Servisi</string>
+    <string name="notification_channel_desc">Yerel SOCKS5 proxy sunucusunun durumunu ve veri kullanımını gösterir.</string>
+    <string name="action_stop">Durdur</string>
+</resources>
