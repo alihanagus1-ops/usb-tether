@@ -44,11 +44,13 @@ Standart `adb forward` yalnızca TCP taşır. Bu yüzden UDP trafiğini (QUIC/HT
 - **Güvenlik:** Sunucu yalnızca `127.0.0.1` loopback adresini dinler; Wi-Fi veya mobil ağ üzerinden dışarıya açılmaz.
 - **Ön Plan Servisi:** Ekran kapalıyken çalışmaya devam eder; bildirimde canlı yükleme/indirme/toplam veri ve **Durdur** düğmesi gösterir.
 - Türkçe Material 3 arayüz: **Başlat / Durdur**, bağlantı durumu, aktif ağ (`Hücresel veri` / `Wi-Fi`), aktif/toplam bağlantı sayısı ve sıfırlanabilir veri sayaçları.
+- Performans iyileştirmeleri (v1.1.0): `128 KB` TCP aktarım tamponu, `256 KB` soket gönderme/alma tamponları, `64 KB` tamponlu UoT okuma ve yeniden kullanılan paket tamponları, `60 sn` bellek içi DNS önbelleği ve `512` eşzamanlı bağlantı limiti.
 
 ### Windows Uygulaması
 - Harici `pip` bağımlılığı yoktur (sadece Python standart kütüphanesi + `tkinter`).
 - Güncel **`sing-box` v1.14+** ayar formatı (`type: "tcp"` DNS, `action: "sniff"`, `action: "hijack-dns"`, `default_domain_resolver`).
-- DNS sızıntısını önlemek için DNS sorgularını `detour: "socks-out"` ile TCP üzerinden çözer.
+- DNS sızıntısını önlemek için DNS sorgularını `detour: "socks-out"` ile TCP üzerinden çözer (`cache_capacity: 4096`).
+- Varsayılan `warn` günlük seviyesi (isteğe bağlı **Ayrıntılı günlük** kutusu) ve toplu arayüz günlük güncellemesi ile yoğun kullanımda takılma yapmaz.
 - Açıp kapatılabilir **UDP Desteği (UoT v2)** onay kutusu (varsayılan açık).
 - **Kes**'e basınca veya pencere kapanınca `sing-box` düzgün kapatılır, `adb forward` kaldırılır, geçici ayar dosyası silinir ve DNS önbelleği temizlenir.
 - [build_exe.ps1](windows-app/build_exe.ps1) ile `sing-box.exe` gömülü, yönetici iznini otomatik isteyen, konsolsuz ve ikonlu tek dosya **`USB-Tether.exe`** üretilebilir.

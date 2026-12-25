@@ -36,6 +36,8 @@ def generate_singbox_config(
     stack: str = "mixed",
     strict_route: bool = True,
     udp_over_tcp: bool = True,
+    log_level: str = "warn",
+    dns_cache_capacity: int = 4096,
 ) -> dict[str, Any]:
     """Build a sing-box v1.14+ JSON configuration dict.
 
@@ -93,13 +95,14 @@ def generate_singbox_config(
 
     return {
         "log": {
-            "level": "info",
+            "level": log_level,
             "timestamp": True,
         },
         "dns": {
             "servers": dns_servers,
             "final": "remote-tcp",
             "strategy": "ipv4_only",
+            "cache_capacity": dns_cache_capacity,
         },
         "inbounds": [
             {

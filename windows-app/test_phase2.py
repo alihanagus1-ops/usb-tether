@@ -56,6 +56,8 @@ class ConfigGeneratorTest(unittest.TestCase):
         self.assertEqual(socks["udp_over_tcp"], {"enabled": True, "version": 2})
         self.assertNotIn("network", socks)
         self.assertNotIn({"network": "udp", "action": "reject"}, cfg["route"]["rules"])
+        self.assertEqual(cfg["log"]["level"], "warn")
+        self.assertEqual(cfg["dns"]["cache_capacity"], 4096)
 
     def test_rejects_non_loopback_socks_host(self) -> None:
         with self.assertRaises(ValueError):

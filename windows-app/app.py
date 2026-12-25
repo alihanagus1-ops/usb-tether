@@ -141,6 +141,7 @@ class UsbTetherApp:
         self.dns_var = tk.StringVar(value="1.1.1.1")
         self.dns_fallback_var = tk.StringVar(value="8.8.8.8")
         self.udp_var = tk.BooleanVar(value=True)
+        self.verbose_log_var = tk.BooleanVar(value=False)
 
         ttk.Label(settings_frame, text="Port:").grid(row=0, column=0, sticky="w", padx=(0, 4))
         self.port_entry = ttk.Entry(settings_frame, textvariable=self.port_var, width=8)
@@ -159,7 +160,14 @@ class UsbTetherApp:
             text="UDP Desteği (TCP içinden — UoT v2)",
             variable=self.udp_var,
         )
-        self.udp_check.grid(row=1, column=0, columnspan=6, sticky="w", pady=(8, 0))
+        self.udp_check.grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
+
+        self.verbose_log_check = ttk.Checkbutton(
+            settings_frame,
+            text="Ayrıntılı günlük",
+            variable=self.verbose_log_var,
+        )
+        self.verbose_log_check.grid(row=1, column=4, columnspan=2, sticky="e", pady=(8, 0))
 
         # Tool detection info
         tools_frame = ttk.LabelFrame(outer, text="Araç Durumu", padding=10)
@@ -267,11 +275,12 @@ class UsbTetherApp:
         dns_server = self.dns_var.get().strip() or "1.1.1.1"
         dns_fallback = self.dns_fallback_var.get().strip()
         udp_enabled = bool(self.udp_var.get())
+        verbose_log = bool(self.verbose_log_var.get())
 
         self._set_settings_enabled(False)
         self._worker = threading.Thread(
             target=self.controller.connect,
-            args=(port, dns_server, dns_fallback, udp_enabled),
+            args=(port, dns_server, dns_fallback, udp_enabled, verbose_log),
             daemon=True,
         )
         self._worker.start()
@@ -299,11 +308,18 @@ class UsbTetherApp:
         self.dns_entry.config(state=state)
         self.dns_fallback_entry.config(state=state)
         self.udp_check.config(state=state)
+        self.verbose_log_check.config(state=state)
 
     def _append_log(self, message: str) -> None:
+        self._append_logs([message])
+
+    def _append_logs(self, messages: list[str]) -> None:
+        if not messages:
+            return
         now = datetime.datetime.now().strftime("%H:%M:%S")
+        chunk = "".join(f"[{now}] {m}\n" for m in messages)
         self.log_box.config(state=tk.NORMAL)
-        self.log_box.insert(tk.END, f"[{now}] {message}\n")
+        self.log_box.insert(tk.END, chunk)
         self.log_box.see(tk.END)
         self.log_box.config(state=tk.DISABLED)
 
@@ -342,16 +358,22 @@ class UsbTetherApp:
             self._set_settings_enabled(True)
 
     def _poll_ui_queue(self) -> None:
+        pending_logs: list[str] = []
+        last_state: Optional[tuple[str, Optional[str]]] = None
         try:
             while True:
                 kind, payload = self._ui_queue.get_nowait()
                 if kind == "log":
-                    self._append_log(str(payload))
+                    pending_logs.append(str(payload))
                 elif kind == "state":
                     st, err = payload  # type: ignore[misc]
-                    self._apply_state(str(st), err)
+                    last_state = (str(st), err)
         except queue.Empty:
             pass
+        if pending_logs:
+            self._append_logs(pending_logs)
+        if last_state is not None:
+            self._apply_state(last_state[0], last_state[1])
         self.root.after(100, self._poll_ui_queue)
 
 

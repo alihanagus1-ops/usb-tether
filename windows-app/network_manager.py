@@ -271,6 +271,7 @@ class TunnelController:
         dns_server: str = "1.1.1.1",
         dns_fallback: str = "8.8.8.8",
         udp_enabled: bool = True,
+        verbose_log: bool = False,
     ) -> bool:
         with self._lock:
             if self.is_running:
@@ -326,6 +327,7 @@ class TunnelController:
                 dns_server=dns_server,
                 dns_fallback=dns_fallback,
                 udp_over_tcp=udp_enabled,
+                log_level="info" if verbose_log else "warn",
             )
             temp_dir = Path(tempfile.gettempdir()) / "usb-tether"
             config_path = write_singbox_config(temp_dir / "singbox_config.json", config)

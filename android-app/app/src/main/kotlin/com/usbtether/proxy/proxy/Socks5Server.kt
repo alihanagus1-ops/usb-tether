@@ -1,5 +1,6 @@
 package com.usbtether.proxy.proxy
 
+import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -42,8 +43,12 @@ class Socks5Server(
         const val DEFAULT_HOST = "127.0.0.1"
         const val DEFAULT_PORT = 1080
         private const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
-        private const val DEFAULT_MAX_CONNECTIONS = 256
-        private const val BUFFER_SIZE = 32 * 1024
+        private const val DEFAULT_MAX_CONNECTIONS = 512
+        private const val BUFFER_SIZE = 128 * 1024
+        private const val SOCKET_BUFFER_SIZE = 256 * 1024
+        private const val UOT_READ_BUFFER_SIZE = 64 * 1024
+        private const val DNS_CACHE_TTL_MS = 60_000L
+        private const val DNS_CACHE_MAX_SIZE = 1024
 
         private const val SOCKS_VERSION = 0x05
         private const val AUTH_NO_AUTH = 0x00
@@ -81,7 +86,10 @@ class Socks5Server(
     private val bytesReceived = AtomicLong(0L)
     private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val activeUdpSockets = ConcurrentHashMap.newKeySet<DatagramSocket>()
+    private val dnsCache = ConcurrentHashMap<String, CachedAddress>()
     private val threadSeq = AtomicInteger(1)
+
+    private data class CachedAddress(val address: InetAddress, val expiresAtMs: Long)
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -182,6 +190,7 @@ class Socks5Server(
         val pool = executor
         executor = null
         pool?.shutdownNow()
+        dnsCache.clear()
 
         acceptThread?.interrupt()
         acceptThread = null
@@ -209,7 +218,7 @@ class Socks5Server(
                 }
 
                 try {
-                    client.tcpNoDelay = true
+                    configureTcpSocket(client)
                     pool.execute { handleClient(client, pool) }
                 } catch (_: Exception) {
                     runCatching { client.close() }
@@ -358,11 +367,52 @@ class Socks5Server(
         return SocksRequest(command = command, host = host, port = port)
     }
 
+    private fun configureTcpSocket(socket: Socket) {
+        runCatching { socket.tcpNoDelay = true }
+        runCatching { socket.keepAlive = true }
+        runCatching { socket.sendBufferSize = SOCKET_BUFFER_SIZE }
+        runCatching { socket.receiveBufferSize = SOCKET_BUFFER_SIZE }
+    }
+
+    private fun resolveHostCached(host: String): InetAddress {
+        parseLiteralIpv4(host)?.let { return InetAddress.getByAddress(it) }
+
+        val now = System.currentTimeMillis()
+        val cached = dnsCache[host]
+        if (cached != null && cached.expiresAtMs > now) {
+            return cached.address
+        }
+
+        val resolved = InetAddress.getByName(host)
+        if (dnsCache.size >= DNS_CACHE_MAX_SIZE) {
+            dnsCache.entries.removeIf { it.value.expiresAtMs <= now }
+            if (dnsCache.size >= DNS_CACHE_MAX_SIZE) {
+                dnsCache.clear()
+            }
+        }
+        dnsCache[host] = CachedAddress(resolved, now + DNS_CACHE_TTL_MS)
+        return resolved
+    }
+
+    private fun parseLiteralIpv4(host: String): ByteArray? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for (i in 0..3) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3) return null
+            val num = part.toIntOrNull() ?: return null
+            if (num !in 0..255) return null
+            bytes[i] = num.toByte()
+        }
+        return bytes
+    }
+
     private fun connectTarget(host: String, port: Int, clientOut: OutputStream): Socket? {
         val socket = Socket()
         return try {
-            socket.tcpNoDelay = true
-            val resolved = InetAddress.getByName(host)
+            configureTcpSocket(socket)
+            val resolved = resolveHostCached(host)
             socket.connect(InetSocketAddress(resolved, port), connectTimeoutMs)
             socket
         } catch (e: UnknownHostException) {
@@ -464,19 +514,23 @@ class Socks5Server(
         clientOut: OutputStream,
         pool: ExecutorService,
     ) {
-        val isConnectByte = clientIn.read()
+        val bufferedIn = BufferedInputStream(clientIn, UOT_READ_BUFFER_SIZE)
+        val isConnectByte = bufferedIn.read()
         if (isConnectByte == -1) return
         val isConnect = isConnectByte != 0
 
-        val initialDest = readSocksAddrPort(clientIn) ?: return
-        val udpSocket = DatagramSocket()
-        udpSocket.soTimeout = UDP_IDLE_TIMEOUT_MS
+        val initialDest = readSocksAddrPort(bufferedIn) ?: return
+        val udpSocket = DatagramSocket().apply {
+            soTimeout = UDP_IDLE_TIMEOUT_MS
+            runCatching { sendBufferSize = SOCKET_BUFFER_SIZE }
+            runCatching { receiveBufferSize = SOCKET_BUFFER_SIZE }
+        }
         activeUdpSockets.add(udpSocket)
 
         var connectedAddress: InetAddress? = null
         var connectedPort = 0
         if (isConnect && initialDest.host.isNotEmpty() && initialDest.port in 1..65535) {
-            connectedAddress = runCatching { InetAddress.getByName(initialDest.host) }.getOrNull()
+            connectedAddress = runCatching { resolveHostCached(initialDest.host) }.getOrNull()
             connectedPort = initialDest.port
             if (connectedAddress == null) {
                 activeUdpSockets.remove(udpSocket)
@@ -488,6 +542,8 @@ class Socks5Server(
         val tcpClosed = AtomicBoolean(false)
         val receiveFuture = pool.submit {
             val recvBuffer = ByteArray(MAX_UDP_PACKET_SIZE)
+            // Reuse a single framing buffer to avoid per-packet heap allocations.
+            val frameBuffer = ByteArray(1 + 16 + 2 + 2 + MAX_UDP_PACKET_SIZE)
             try {
                 while (running.get() && !tcpClosed.get() && !udpSocket.isClosed) {
                     val packet = DatagramPacket(recvBuffer, recvBuffer.size)
@@ -504,7 +560,8 @@ class Socks5Server(
                     val dataLen = packet.length
                     if (dataLen < 0 || dataLen > MAX_UDP_PACKET_SIZE) continue
 
-                    val frame = encodeUotV2PacketFrame(
+                    val frameLen = writeUotV2PacketFrame(
+                        dest = frameBuffer,
                         isConnect = isConnect,
                         sourceAddress = packet.address,
                         sourcePort = packet.port,
@@ -513,7 +570,7 @@ class Socks5Server(
                         length = dataLen,
                     )
                     synchronized(clientOut) {
-                        clientOut.write(frame)
+                        clientOut.write(frameBuffer, 0, frameLen)
                         clientOut.flush()
                     }
                     bytesReceived.addAndGet(dataLen.toLong())
@@ -524,38 +581,35 @@ class Socks5Server(
         }
 
         try {
+            val lenBuf = ByteArray(2)
+            var payloadBuf = ByteArray(2048)
             while (running.get() && !udpSocket.isClosed) {
-                val destAddr: InetAddress
+                val destAddr: InetAddress?
                 val destPort: Int
 
                 if (isConnect) {
-                    val addr = connectedAddress ?: break
-                    destAddr = addr
+                    destAddr = connectedAddress ?: break
                     destPort = connectedPort
                 } else {
-                    val pktDest = readUotAddrPort(clientIn) ?: break
+                    val pktDest = readUotAddrPort(bufferedIn) ?: break
                     if (pktDest.port !in 1..65535) break
-                    val resolved = runCatching { InetAddress.getByName(pktDest.host) }.getOrNull()
-                    val lenBytes = readExactOrNull(clientIn, 2) ?: break
-                    val payloadLen = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
-                    val payload = readExactOrNull(clientIn, payloadLen) ?: break
-                    if (resolved != null) {
-                        val outPacket = DatagramPacket(payload, payload.size, resolved, pktDest.port)
-                        runCatching {
-                            udpSocket.send(outPacket)
-                            bytesSent.addAndGet(payloadLen.toLong())
-                        }
-                    }
-                    continue
+                    destAddr = runCatching { resolveHostCached(pktDest.host) }.getOrNull()
+                    destPort = pktDest.port
                 }
 
-                val lenBytes = readExactOrNull(clientIn, 2) ?: break
-                val payloadLen = ((lenBytes[0].toInt() and 0xFF) shl 8) or (lenBytes[1].toInt() and 0xFF)
-                val payload = readExactOrNull(clientIn, payloadLen) ?: break
-                val outPacket = DatagramPacket(payload, payload.size, destAddr, destPort)
-                runCatching {
-                    udpSocket.send(outPacket)
-                    bytesSent.addAndGet(payloadLen.toLong())
+                if (!readExactInto(bufferedIn, lenBuf, 2)) break
+                val payloadLen = ((lenBuf[0].toInt() and 0xFF) shl 8) or (lenBuf[1].toInt() and 0xFF)
+                if (payloadLen > payloadBuf.size) {
+                    payloadBuf = ByteArray(payloadLen)
+                }
+                if (!readExactInto(bufferedIn, payloadBuf, payloadLen)) break
+
+                if (destAddr != null) {
+                    val outPacket = DatagramPacket(payloadBuf, 0, payloadLen, destAddr, destPort)
+                    runCatching {
+                        udpSocket.send(outPacket)
+                        bytesSent.addAndGet(payloadLen.toLong())
+                    }
                 }
             }
         } finally {
@@ -625,36 +679,44 @@ class Socks5Server(
         return UdpDest(host, port)
     }
 
-    private fun encodeUotV2PacketFrame(
+    private fun writeUotV2PacketFrame(
+        dest: ByteArray,
         isConnect: Boolean,
         sourceAddress: InetAddress,
         sourcePort: Int,
         data: ByteArray,
         offset: Int,
         length: Int,
-    ): ByteArray {
+    ): Int {
         if (isConnect) {
-            val frame = ByteArray(2 + length)
-            frame[0] = ((length shr 8) and 0xFF).toByte()
-            frame[1] = (length and 0xFF).toByte()
-            System.arraycopy(data, offset, frame, 2, length)
-            return frame
+            dest[0] = ((length shr 8) and 0xFF).toByte()
+            dest[1] = (length and 0xFF).toByte()
+            System.arraycopy(data, offset, dest, 2, length)
+            return 2 + length
         }
 
         val addrBytes = sourceAddress.address
         val uotAtyp = if (addrBytes.size == 16) UOT_ATYP_IPV6 else UOT_ATYP_IPV4
-        val headerLen = 1 + addrBytes.size + 2 + 2
-        val frame = ByteArray(headerLen + length)
         var pos = 0
-        frame[pos++] = uotAtyp.toByte()
-        System.arraycopy(addrBytes, 0, frame, pos, addrBytes.size)
+        dest[pos++] = uotAtyp.toByte()
+        System.arraycopy(addrBytes, 0, dest, pos, addrBytes.size)
         pos += addrBytes.size
-        frame[pos++] = ((sourcePort shr 8) and 0xFF).toByte()
-        frame[pos++] = (sourcePort and 0xFF).toByte()
-        frame[pos++] = ((length shr 8) and 0xFF).toByte()
-        frame[pos++] = (length and 0xFF).toByte()
-        System.arraycopy(data, offset, frame, pos, length)
-        return frame
+        dest[pos++] = ((sourcePort shr 8) and 0xFF).toByte()
+        dest[pos++] = (sourcePort and 0xFF).toByte()
+        dest[pos++] = ((length shr 8) and 0xFF).toByte()
+        dest[pos++] = (length and 0xFF).toByte()
+        System.arraycopy(data, offset, dest, pos, length)
+        return pos + length
+    }
+
+    private fun readExactInto(input: InputStream, buffer: ByteArray, length: Int): Boolean {
+        var offset = 0
+        while (offset < length) {
+            val read = input.read(buffer, offset, length - offset)
+            if (read == -1) return false
+            offset += read
+        }
+        return true
     }
 
     private fun readExactOrNull(input: InputStream, length: Int): ByteArray? {

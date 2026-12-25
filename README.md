@@ -45,12 +45,14 @@ Why **UDP-over-TCP v2**? Standard `adb forward` only tunnels TCP sockets. To sup
 - **Loopback-only security invariant:** strictly binds to `127.0.0.1:1080` and refuses non-loopback addresses (`0.0.0.0` throws `IllegalArgumentException`).
 - Runs as a resilient **Foreground Service** (`specialUse` + partial `WakeLock`) with a live notification showing upload/download/total bytes, active connections, and a **Stop** action.
 - Material 3 (Jetpack Compose) UI displaying status, active network transport (`Cellular` / `Wi-Fi`), connection counts, and resettable data counters.
+- Performance tuning (v1.1.0): `128 KB` TCP relay buffer, `256 KB` socket send/receive buffers, `64 KB` buffered UoT reads with reusable frame buffers, `60s` in-memory DNS cache (plus literal IPv4 fast path), and `512` max concurrent connections.
 - No root required (`minSdk 26`, `targetSdk 36`).
 
 ### Windows Client (`windows-app/`)
 - Zero external runtime dependencies (Python standard library + `tkinter`).
 - Modern **`sing-box` v1.14+** configuration generator (uses typed DNS servers, `action: "sniff"`, `action: "hijack-dns"`, and `default_domain_resolver`; no deprecated `address` URIs or legacy special outbounds).
-- **DNS over TCP** routed through `detour: "socks-out"` to prevent DNS leaks.
+- **DNS over TCP** routed through `detour: "socks-out"` to prevent DNS leaks (`cache_capacity: 4096`).
+- Lightweight default logging (`warn`, with optional verbose `info` checkbox) and batched Tkinter log inserts so heavy browsing never stalls the UI.
 - **Toggleable UDP-over-TCP v2** support (enabled by default; when disabled, rejects non-DNS UDP immediately so browsers fall back to TCP cleanly).
 - Automatic `adb` detection, device authorization checks, `adb forward tcp:1080 tcp:1080`, and SOCKS5 readiness verification before starting TUN.
 - **Clean network restoration:** gracefully stops `sing-box` (`CTRL_BREAK_EVENT` with fallback to `terminate`/`kill`), removes `adb forward`, deletes temporary config files, and flushes Windows DNS cache on **Disconnect**, window close, or exit.
