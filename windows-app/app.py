@@ -29,8 +29,8 @@ class UsbTetherApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("USB Tether")
-        self.root.geometry("580x590")
-        self.root.minsize(520, 480)
+        self.root.geometry("580x675")
+        self.root.minsize(520, 620)
         self._apply_window_icon()
 
         self._ui_queue: queue.Queue[tuple[str, object]] = queue.Queue()
@@ -184,7 +184,7 @@ class UsbTetherApp:
 
         self.log_box = scrolledtext.ScrolledText(
             log_frame,
-            height=10,
+            height=6,
             wrap=tk.WORD,
             font=("Consolas", 9),
             state=tk.DISABLED,
@@ -199,14 +199,16 @@ class UsbTetherApp:
     def _refresh_tool_info(self) -> None:
         adb_path = find_adb()
         if adb_path:
-            self.adb_info.config(text=f"adb: ✓ {adb_path}")
+            p = Path(adb_path)
+            self.adb_info.config(text=f"adb: ✓ ...\\{p.parent.name}\\{p.name}")
         else:
             self.adb_info.config(text="adb: ✗ Bulunamadı (Android platform-tools gerekli)")
 
         sb_path = find_singbox()
         if sb_path:
             ver = get_singbox_version(sb_path)
-            self.singbox_info.config(text=f"sing-box: ✓ {ver} ({sb_path})")
+            p = Path(sb_path)
+            self.singbox_info.config(text=f"sing-box: ✓ {ver} (...\\{p.parent.name}\\{p.name})")
         else:
             self.singbox_info.config(text="sing-box: ✗ Bulunamadı (windows-app\\bin\\sing-box.exe)")
 

@@ -13,6 +13,16 @@ Built with a **Kotlin + Jetpack Compose** Android foreground service running a l
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/windows-client.png" alt="USB Tether Windows Client" width="520" />
+</p>
+
+> *Android screenshots will be added once captured from an unlocked device.*
+
+---
+
 ## Architecture
 
 ```mermaid

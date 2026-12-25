@@ -12,6 +12,16 @@ Android telefonunuzun hücresel internetini **USB kablosu üzerinden** Windows b
 
 ---
 
+## Ekran Görüntüleri
+
+<p align="center">
+  <img src="docs/screenshots/windows-client.png" alt="USB Tether Windows İstemcisi" width="520" />
+</p>
+
+> *Android ekran görüntüleri cihaz kilidi açılıp alındıktan sonra eklenecektir.*
+
+---
+
 ## Mimari
 
 ```mermaid
