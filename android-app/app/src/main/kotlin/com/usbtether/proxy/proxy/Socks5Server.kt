@@ -44,8 +44,7 @@ class Socks5Server(
         const val DEFAULT_PORT = 1080
         private const val DEFAULT_CONNECT_TIMEOUT_MS = 15_000
         private const val DEFAULT_MAX_CONNECTIONS = 512
-        private const val BUFFER_SIZE = 128 * 1024
-        private const val SOCKET_BUFFER_SIZE = 256 * 1024
+        private const val BUFFER_SIZE = 64 * 1024
         private const val UOT_READ_BUFFER_SIZE = 64 * 1024
         private const val DNS_CACHE_TTL_MS = 60_000L
         private const val DNS_CACHE_MAX_SIZE = 1024
@@ -370,8 +369,8 @@ class Socks5Server(
     private fun configureTcpSocket(socket: Socket) {
         runCatching { socket.tcpNoDelay = true }
         runCatching { socket.keepAlive = true }
-        runCatching { socket.sendBufferSize = SOCKET_BUFFER_SIZE }
-        runCatching { socket.receiveBufferSize = SOCKET_BUFFER_SIZE }
+        // Do NOT manually set sendBufferSize/receiveBufferSize on Android/Linux:
+        // setsockopt(SO_SNDBUF/SO_RCVBUF) disables kernel TCP auto-tuning and caps throughput.
     }
 
     private fun resolveHostCached(host: String): InetAddress {
@@ -522,8 +521,6 @@ class Socks5Server(
         val initialDest = readSocksAddrPort(bufferedIn) ?: return
         val udpSocket = DatagramSocket().apply {
             soTimeout = UDP_IDLE_TIMEOUT_MS
-            runCatching { sendBufferSize = SOCKET_BUFFER_SIZE }
-            runCatching { receiveBufferSize = SOCKET_BUFFER_SIZE }
         }
         activeUdpSockets.add(udpSocket)
 

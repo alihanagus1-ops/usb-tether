@@ -44,7 +44,7 @@ Standart `adb forward` yalnızca TCP taşır. Bu yüzden UDP trafiğini (QUIC/HT
 - **Güvenlik:** Sunucu yalnızca `127.0.0.1` loopback adresini dinler; Wi-Fi veya mobil ağ üzerinden dışarıya açılmaz.
 - **Ön Plan Servisi:** Ekran kapalıyken çalışmaya devam eder; bildirimde canlı yükleme/indirme/toplam veri ve **Durdur** düğmesi gösterir.
 - Türkçe Material 3 arayüz: **Başlat / Durdur**, bağlantı durumu, aktif ağ (`Hücresel veri` / `Wi-Fi`), aktif/toplam bağlantı sayısı ve sıfırlanabilir veri sayaçları.
-- Performans iyileştirmeleri (v1.1.0): `128 KB` TCP aktarım tamponu, `256 KB` soket gönderme/alma tamponları, `64 KB` tamponlu UoT okuma ve yeniden kullanılan paket tamponları, `60 sn` bellek içi DNS önbelleği ve `512` eşzamanlı bağlantı limiti.
+- Performans iyileştirmeleri (v1.1.1): `64 KB` TCP aktarım tamponu (çekirdek TCP auto-tuning korunur), `64 KB` tamponlu UoT okuma ve yeniden kullanılan paket tamponları, `60 sn` bellek içi DNS önbelleği ve `512` eşzamanlı bağlantı limiti.
 
 ### Windows Uygulaması
 - Harici `pip` bağımlılığı yoktur (sadece Python standart kütüphanesi + `tkinter`).
